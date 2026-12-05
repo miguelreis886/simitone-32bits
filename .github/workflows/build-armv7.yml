@@ -1,0 +1,85 @@
+name: Build SimiTone Android (armeabi-v7a)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android-armv7:
+    runs-on: windows-2022
+
+    steps:
+      - name: Baixar código-fonte e submódulos
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Garantir inicialização dos submódulos (FreeSO)
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Configurar MSBuild e .NET SDK
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Configurar .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Configurar NuGet
+        uses: nuget/setup-nuget@v2
+
+      - name: Configurar Java JDK 11
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '11'
+
+      - name: Localizar projeto Android e compilar armeabi-v7a
+        shell: pwsh
+        run: |
+          $allCsproj = Get-ChildItem -Recurse -Filter "*.csproj"
+          $allCsproj | ForEach-Object { Write-Host " - $($_.FullName)" }
+
+          $csproj = $allCsproj | Where-Object {
+            $_.Name -match "Android" -or
+            (Get-Content $_.FullName -Raw) -match "MonoAndroid|Xamarin\.Android|net\d+\.\d+-android|AndroidApplication"
+          } | Select-Object -First 1
+
+          if (-not $csproj) {
+            Write-Error "Nenhum projeto Android encontrado! Verifique se voce fez fork de riperiperi/Simitone."
+            exit 1
+          }
+
+          Write-Host "Projeto Android selecionado: $($csproj.FullName)"
+          $content = Get-Content $csproj.FullName -Raw
+
+          if ($content -match "net\d+\.\d+-android") {
+            Write-Host "Detectado projeto .NET Android moderno."
+            dotnet workload install android
+            dotnet publish $csproj.FullName -c Release -r android-arm -p:AndroidPackageFormat=apk
+          } else {
+            Write-Host "Detectado projeto Xamarin.Android legado."
+            if ($content -match '<AndroidSupportedAbis>.*?</AndroidSupportedAbis>') {
+              $content = $content -replace '<AndroidSupportedAbis>.*?</AndroidSupportedAbis>', '<AndroidSupportedAbis>armeabi-v7a</AndroidSupportedAbis>'
+            } else {
+              $content = $content -replace '</PropertyGroup>', "  <AndroidSupportedAbis>armeabi-v7a</AndroidSupportedAbis>`n  </PropertyGroup>"
+            }
+            Set-Content $csproj.FullName $content
+
+            $slns = Get-ChildItem -Recurse -Filter "*.sln"
+            foreach ($sln in $slns) {
+              nuget restore $sln.FullName -NonInteractive
+            }
+
+            msbuild $csproj.FullName /t:Restore /p:Configuration=Release /p:AndroidSupportedAbis=armeabi-v7a
+            msbuild $csproj.FullName /t:PackageForAndroid /p:Configuration=Release /p:AndroidSupportedAbis=armeabi-v7a /p:AndroidBuildApplicationPackage=true
+          }
+
+      - name: Enviar APK pronto
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimiTone-armeabi-v7a-APK
+          path: |
+            **/*.apk
+          if-no-files-found: error
