@@ -1,0 +1,10 @@
+      - name: Configurar .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar pacotes NuGet (MSBuild)
+        run: >
+          msbuild Caminho/Para/O/Projeto.Android.csproj
+          /t:Restore
+          /p:RestorePackagesConfig=true
